@@ -1,0 +1,6 @@
+{
+  "name": "Lagos Navigator",
+  "description": "Minimalist Lagos navigation and public transport guide with verified boarding points, conductor calls, fare ranges, driving routes, and mobile-first admin tools.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
