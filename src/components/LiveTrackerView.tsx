@@ -72,7 +72,7 @@ export function LiveTrackerView({
           <div>
             <h1 className="text-lg font-bold text-[#111815]">Live link ended or expired</h1>
             <p className="text-sm text-[#4A5550] mt-1 leading-relaxed">
-              This Travel Buddy live tracking session is no longer active. Ask the sender for a fresh link.
+              This Trip Buddy live tracking session is no longer active. Ask the sender for a fresh link.
             </p>
           </div>
           <button
@@ -80,7 +80,7 @@ export function LiveTrackerView({
             onClick={onExit}
             className="w-full h-11 rounded-full bg-[#008751] hover:bg-[#006B40] text-white text-sm font-semibold cursor-pointer transition-colors"
           >
-            Open Travel Buddy
+            Open Trip Buddy
           </button>
         </div>
       </div>
@@ -129,7 +129,7 @@ export function LiveTrackerView({
             className="pointer-events-auto h-10 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs flex items-center gap-1.5 text-xs font-semibold text-[#111815] hover:bg-[#F1F8F5] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 text-[#008751]" />
-            {isSenderPreview ? 'Back to sharing' : 'Travel Buddy'}
+            {isSenderPreview ? 'Back to sharing' : 'Trip Buddy'}
           </button>
 
           <div className="pointer-events-auto h-10 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs flex items-center gap-2 text-xs font-semibold">
@@ -157,7 +157,7 @@ export function LiveTrackerView({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium text-[#6B7872]">
-                  {isSenderPreview ? 'Preview · What your contact sees' : 'Travel Buddy Live Tracking'}
+                  {isSenderPreview ? 'Preview · What your contact sees' : 'Trip Buddy Live Tracking'}
                 </p>
                 <h1 className="text-lg font-bold text-[#111815] leading-snug mt-0.5 truncate">
                   {session.travelerName}

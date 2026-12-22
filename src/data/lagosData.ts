@@ -18,7 +18,7 @@ export const GTFS_ROUTES: GtfsRoute[] = [
     longName: 'Ketu / Mile 12 to Ikorodu BRT Corridor',
     vehicle: 'brt',
     headwaySeconds: 480,
-    agencyName: 'Travel Buddy Verified Feed',
+    agencyName: 'Trip Buddy Verified Feed',
     color: '#1D4ED8',
   },
   {
@@ -27,7 +27,7 @@ export const GTFS_ROUTES: GtfsRoute[] = [
     longName: 'Ketu — Mile 12 — Agric — Ikorodu Garage',
     vehicle: 'danfo',
     headwaySeconds: 300,
-    agencyName: 'Travel Buddy Verified Feed',
+    agencyName: 'Trip Buddy Verified Feed',
     color: '#F59E0B',
   },
   {
@@ -36,7 +36,7 @@ export const GTFS_ROUTES: GtfsRoute[] = [
     longName: 'Mile 12 — Owode Onirin — Irawo Feeder',
     vehicle: 'keke',
     headwaySeconds: 240,
-    agencyName: 'Travel Buddy Verified Feed',
+    agencyName: 'Trip Buddy Verified Feed',
     color: '#D97706',
   },
   {
@@ -45,7 +45,7 @@ export const GTFS_ROUTES: GtfsRoute[] = [
     longName: 'Agric — Benson — Ikorodu Garage Shuttle',
     vehicle: 'korope',
     headwaySeconds: 210,
-    agencyName: 'Travel Buddy Verified Feed',
+    agencyName: 'Trip Buddy Verified Feed',
     color: '#EAB308',
   },
   {
@@ -54,7 +54,7 @@ export const GTFS_ROUTES: GtfsRoute[] = [
     longName: 'Ojota — Ketu — Mile 12 Connector',
     vehicle: 'danfo',
     headwaySeconds: 270,
-    agencyName: 'Travel Buddy Verified Feed',
+    agencyName: 'Trip Buddy Verified Feed',
     color: '#F59E0B',
   },
 ];

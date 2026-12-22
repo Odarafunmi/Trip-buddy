@@ -3,6 +3,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  createFieldTrip,
+  deleteFieldTrip,
+  listFieldTrips,
+  updateFieldTripStatus,
+  type CheckpointInput,
+} from './src/db/fieldData.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -295,7 +303,7 @@ app.post('/api/track', (req: Request, res: Response) => {
   const session: StoredTrackSession = {
     shareId,
     ownerToken,
-    travelerName: cleanString(body.travelerName, 'Travel Buddy user', 40),
+    travelerName: cleanString(body.travelerName, 'Trip Buddy user', 40),
     originName: cleanString(body.originName, 'Starting point', 80),
     destinationName: cleanString(body.destinationName, 'Destination', 80),
     destinationCoords: {
@@ -483,14 +491,249 @@ app.post('/api/track/:id/stop', (req: Request, res: Response) => {
   res.json(pub);
 });
 
+// ---------------- FIELD DATA / TESTER SUBMISSIONS (PostgreSQL / Cloud SQL) ----------------
+
+const ALLOWED_FIELD_VEHICLES = new Set([
+  'danfo',
+  'korope',
+  'brt',
+  'keke',
+  'walk',
+  'train',
+  'ferry',
+  'other',
+]);
+
+const ALLOWED_TRIP_STATUSES = new Set(['submitted', 'reviewed', 'approved']);
+
+app.get('/api/field-trips', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const scope = req.query.scope === 'mine' ? 'mine' : 'all';
+    const rows = await listFieldTrips({
+      uid: req.user!.uid,
+      all: scope === 'all',
+      limit: 120,
+    });
+    res.json({ trips: rows });
+  } catch (error) {
+    console.error('Failed to list field trips:', error);
+    const message = error instanceof Error ? error.message : 'Failed to load submissions.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/field-trips', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    const originName = cleanString(body.originName, '', 100);
+    const destinationName = cleanString(body.destinationName, '', 100);
+    const testerName = cleanString(
+      body.testerName,
+      cleanString(req.user!.name, 'Field tester', 60),
+      60
+    );
+    const tripDateRaw = cleanString(body.tripDate, new Date().toISOString().slice(0, 10), 10);
+    const tripDate = /^\d{4}-\d{2}-\d{2}$/.test(tripDateRaw)
+      ? tripDateRaw
+      : new Date().toISOString().slice(0, 10);
+    const notes = cleanString(body.notes, '', 500);
+
+    if (!originName || !destinationName) {
+      res.status(400).json({ error: 'Please enter where you started and where you are going.' });
+      return;
+    }
+
+    if (!Array.isArray(body.checkpoints) || body.checkpoints.length === 0) {
+      res.status(400).json({ error: 'Please add at least one checkpoint/stop.' });
+      return;
+    }
+
+    if (body.checkpoints.length > 20) {
+      res.status(400).json({ error: 'Maximum of 20 checkpoints per journey.' });
+      return;
+    }
+
+    const checkpoints: CheckpointInput[] = [];
+    for (let i = 0; i < body.checkpoints.length; i++) {
+      const raw = body.checkpoints[i] ?? {};
+      const boardedAt = cleanString(raw.boardedAt, '', 100);
+      const droppedAt = cleanString(raw.droppedAt, '', 100);
+      const boardingDescription = cleanString(raw.boardingDescription, '', 400);
+      const rawVehicle = cleanString(raw.vehicleType, 'danfo', 20).toLowerCase();
+      const vehicleType = ALLOWED_FIELD_VEHICLES.has(rawVehicle) ? rawVehicle : 'other';
+      const conductorCall = cleanString(raw.conductorCall, '', 120);
+      const timeRaw = cleanString(raw.boardedTime, '12:00', 8);
+      const boardedTime = /^\d{2}:\d{2}$/.test(timeRaw) ? timeRaw : '12:00';
+      const farePaidNgn =
+        typeof raw.farePaidNgn === 'number' && Number.isFinite(raw.farePaidNgn)
+          ? Math.max(0, Math.min(500000, Math.round(raw.farePaidNgn)))
+          : Math.max(0, Math.min(500000, Math.round(Number(raw.farePaidNgn) || 0)));
+      const cpNotes = cleanString(raw.notes, '', 300);
+
+      if (!boardedAt || !droppedAt || !boardingDescription) {
+        res.status(400).json({
+          error: `Stop ${i + 1} needs where you boarded, where you dropped, and a boarding description.`,
+        });
+        return;
+      }
+
+      const lat =
+        typeof raw.lat === 'number' && isValidCoord(raw.lat, raw.lng) ? Number(raw.lat.toFixed(6)) : null;
+      const lng =
+        typeof raw.lng === 'number' && isValidCoord(raw.lat, raw.lng) ? Number(raw.lng.toFixed(6)) : null;
+
+      checkpoints.push({
+        boardedAt,
+        droppedAt,
+        boardingDescription,
+        vehicleType,
+        conductorCall,
+        boardedTime,
+        farePaidNgn,
+        notes: cpNotes,
+        lat,
+        lng,
+      });
+    }
+
+    const created = await createFieldTrip(
+      req.user!.uid,
+      req.user!.email || '',
+      typeof req.user!.name === 'string' ? req.user!.name : null,
+      {
+        testerName,
+        originName,
+        destinationName,
+        tripDate,
+        notes,
+        checkpoints,
+      }
+    );
+
+    res.status(201).json({ trip: created });
+  } catch (error) {
+    console.error('Failed to create field trip:', error);
+    const message = error instanceof Error ? error.message : 'Failed to save submission.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.patch('/api/field-trips/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tripId = Number(req.params.id);
+    if (!Number.isInteger(tripId) || tripId <= 0) {
+      res.status(400).json({ error: 'Invalid trip ID.' });
+      return;
+    }
+    const status = String(req.body?.status || '');
+    if (!ALLOWED_TRIP_STATUSES.has(status)) {
+      res.status(400).json({ error: 'Invalid status value.' });
+      return;
+    }
+    const updated = await updateFieldTripStatus(
+      tripId,
+      status as 'submitted' | 'reviewed' | 'approved'
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Submission not found.' });
+      return;
+    }
+    res.json({ trip: updated });
+  } catch (error) {
+    console.error('Failed to update field trip status:', error);
+    const message = error instanceof Error ? error.message : 'Failed to update status.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete('/api/field-trips/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tripId = Number(req.params.id);
+    if (!Number.isInteger(tripId) || tripId <= 0) {
+      res.status(400).json({ error: 'Invalid trip ID.' });
+      return;
+    }
+    const result = await deleteFieldTrip(tripId, req.user!.uid);
+    if (!result.ok) {
+      res.status(result.status).json({
+        error:
+          result.status === 403
+            ? 'You can only delete your own submissions.'
+            : 'Submission not found.',
+      });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete field trip:', error);
+    const message = error instanceof Error ? error.message : 'Failed to delete submission.';
+    res.status(500).json({ error: message });
+  }
+});
+
 async function startServer(): Promise<void> {
   const port = Number(process.env.PORT) || 3000;
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    // Keep Vite CSS style injection working while preventing @vite/client from
+    // opening HMR WebSockets that fail through the proxied preview environment.
+    app.get('/@vite/client', (_req: Request, res: Response) => {
+      res.type('application/javascript');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(`
+const sheets = new Map();
+export function updateStyle(id, content) {
+  let style = sheets.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    document.head.appendChild(style);
+    sheets.set(id, style);
+  }
+  style.textContent = content;
+}
+export function removeStyle(id) {
+  const style = sheets.get(id);
+  if (style) {
+    style.remove();
+    sheets.delete(id);
+  }
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const hash = (url.match(/#.*$/) || [''])[0];
+  const search = url.slice(pathname.length, url.length - hash.length);
+  return pathname + (search ? search + '&' : '?') + queryToInject + hash;
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -509,11 +752,11 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Travel Buddy server listening on http://localhost:${port}`);
+    console.log(`Trip Buddy server listening on http://localhost:${port}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Travel Buddy server:', err);
+  console.error('Failed to start Trip Buddy server:', err);
   process.exit(1);
 });

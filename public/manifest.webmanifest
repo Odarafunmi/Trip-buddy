@@ -1,6 +1,6 @@
 {
-  "name": "Travel Buddy",
-  "short_name": "Travel Buddy",
+  "name": "Trip Buddy",
+  "short_name": "Trip Buddy",
   "description": "Minimalist Lagos navigation and public transport guide with verified boarding points, conductor calls, and fare ranges.",
   "start_url": "/",
   "display": "standalone",

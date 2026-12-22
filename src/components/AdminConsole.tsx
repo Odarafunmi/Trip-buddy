@@ -1175,7 +1175,7 @@ export function AdminConsole({
               disabled={gtfsBundle.verifiedLegCount === 0}
               onClick={() => {
                 const zip = createZipBlob(gtfsBundle.files);
-                triggerDownload(zip, 'travel_buddy_gtfs.zip');
+                triggerDownload(zip, 'trip_buddy_gtfs.zip');
                 showToast('GTFS .zip feed downloaded');
               }}
               className="w-full h-11 rounded-full bg-[#008751] text-white text-xs font-semibold hover:bg-[#006B40] disabled:opacity-40 flex items-center justify-center gap-2 cursor-pointer transition-colors"

@@ -71,7 +71,7 @@ export function buildLiveWhatsAppUrl(session: LiveTrackSession, shareUrl: string
       : '';
   const name = session.travelerName || 'I';
   const verb = name === 'I' ? 'am' : 'is';
-  const text = `Travel Buddy Live Tracking: ${name} ${verb} on the way to ${session.destinationName}.${etaPart}\n\nFollow my live movement here:\n${shareUrl}`;
+  const text = `Trip Buddy Live Tracking: ${name} ${verb} on the way to ${session.destinationName}.${etaPart}\n\nFollow my live movement here:\n${shareUrl}`;
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 

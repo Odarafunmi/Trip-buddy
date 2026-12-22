@@ -164,7 +164,7 @@ export function buildTripShareText(
   activeDrive?: { label: string; durationMinutes: number; distanceKm: number; trafficLabel: string } | null
 ): string {
   const lines: string[] = [];
-  lines.push(`*Travel Buddy: ${trip.origin.name} → ${trip.destination.name}*`);
+  lines.push(`*Trip Buddy: ${trip.origin.name} → ${trip.destination.name}*`);
   if (activeDrive) {
     lines.push(
       `Drive · ${activeDrive.label} · Est. ${activeDrive.durationMinutes} min · ${activeDrive.distanceKm} km (${activeDrive.trafficLabel} traffic)`

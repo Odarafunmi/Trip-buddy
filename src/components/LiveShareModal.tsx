@@ -95,7 +95,7 @@ export function LiveShareModal({
     e.preventDefault();
     const cleaned = name.trim();
     if (cleaned) setSavedTravelerName(cleaned);
-    onStartShare(cleaned || 'Travel Buddy user', duration);
+    onStartShare(cleaned || 'Trip Buddy user', duration);
   };
 
   const statusInfo = activeShare ? liveStatusMeta(activeShare.session.status) : null;
@@ -176,7 +176,7 @@ export function LiveShareModal({
             <p className="leading-relaxed">{gpsError}</p>
           ) : !gpsActive ? (
             <p className="leading-relaxed">
-              Turn on location so Travel Buddy can send a real-time feed of your movement and show if you&apos;re still on the way.
+              Turn on location so Trip Buddy can send a real-time feed of your movement and show if you&apos;re still on the way.
             </p>
           ) : progress ? (
             <p className="tabular-nums text-[#4A5550]">

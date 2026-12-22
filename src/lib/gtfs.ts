@@ -223,7 +223,7 @@ export function buildVerifiedGtfsBundle(
 
   const agencyTxt = [
     'agency_id,agency_name,agency_url,agency_timezone',
-    'TRAVEL_BUDDY,Travel Buddy Verified Feed,https://travelbuddy.app,Africa/Lagos',
+    'TRIP_BUDDY,Trip Buddy Verified Feed,https://tripbuddy.app,Africa/Lagos',
   ].join('\n');
 
   const stopsRows = Array.from(usedStopIds)
@@ -320,7 +320,7 @@ export function buildVerifiedGtfsBundle(
   ].join('\n');
   const feedInfoTxt = [
     'feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version',
-    `Travel Buddy,https://travelbuddy.app,en,20260101,20271231,${new Date().toISOString().slice(0, 10)}`,
+    `Trip Buddy,https://tripbuddy.app,en,20260101,20271231,${new Date().toISOString().slice(0, 10)}`,
   ].join('\n');
 
   return {

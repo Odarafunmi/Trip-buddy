@@ -434,7 +434,7 @@ export function TripDetailPanel({
                 No transit data — road path only
               </h3>
               <p className="text-xs text-[#4A5550] mt-1 leading-relaxed">
-                This dashed line is <strong>not accurate for public transport</strong>. Travel Buddy
+                This dashed line is <strong>not accurate for public transport</strong>. Trip Buddy
                 never invents boarding stops, vehicles, or fares that have not been verified in the database.
               </p>
             </div>

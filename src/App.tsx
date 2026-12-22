@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Database,
   Map as MapIcon,
   Radio,
   Search,
@@ -64,8 +65,9 @@ import { ReportModal } from './components/ReportModal';
 import { AdminConsole } from './components/AdminConsole';
 import { LiveShareModal } from './components/LiveShareModal';
 import { LiveTrackerView } from './components/LiveTrackerView';
+import { FieldDataHub } from './components/FieldDataHub';
 
-type AppView = 'route' | 'stops' | 'saved' | 'admin';
+type AppView = 'route' | 'stops' | 'data' | 'saved' | 'admin';
 
 export default function App() {
   const [state, setState] = useState(() => loadAppState());
@@ -174,9 +176,9 @@ export default function App() {
   // Boundary guard validation
   const outsideLagosError =
     origin && !origin.insideLagos
-      ? `${origin.name} is outside Lagos State. Travel Buddy only supports trips within Lagos.`
+      ? `${origin.name} is outside Lagos State. Trip Buddy only supports trips within Lagos.`
       : destination && !destination.insideLagos
-      ? `${destination.name} is outside Lagos State. Travel Buddy only supports trips within Lagos.`
+      ? `${destination.name} is outside Lagos State. Trip Buddy only supports trips within Lagos.`
       : null;
 
   // Same origin & destination guard (< 60 meters apart)
@@ -848,11 +850,16 @@ export default function App() {
   const navItems: { id: AppView; label: string; icon: typeof Compass }[] = [
     { id: 'route', label: 'Route', icon: Compass },
     { id: 'stops', label: 'Stops', icon: MapIcon },
+    { id: 'data', label: 'Data', icon: Database },
     { id: 'saved', label: 'Saved', icon: Bookmark },
     { id: 'admin', label: 'Admin', icon: Shield },
   ];
 
   const renderPanelContent = () => {
+    if (view === 'data') {
+      return <FieldDataHub onNotify={showAppToast} />;
+    }
+
     if (view === 'admin') {
       return (
         <AdminConsole
@@ -1112,7 +1119,7 @@ export default function App() {
         {showConsentPrompt && (
           <div className="p-3.5 rounded-2xl bg-[#F1F8F5] border border-[#008751]/25 space-y-2.5">
             <p className="text-xs text-[#111815] leading-relaxed">
-              Allow location access once to set your starting point? Travel Buddy does not store your movement history.
+              Allow location access once to set your starting point? Trip Buddy does not store your movement history.
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -1349,7 +1356,7 @@ export default function App() {
           <div className="flex items-center gap-2 pointer-events-auto">
             <div className="h-10 px-4 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs flex items-center">
               <span className="text-sm font-bold tracking-tight text-[#008751] whitespace-nowrap">
-                Travel Buddy
+                Trip Buddy
               </span>
             </div>
             {activeShare && (
@@ -1454,7 +1461,7 @@ export default function App() {
           </button>
 
           {/* Compact mobile nav switcher */}
-          <div className="grid grid-cols-4 gap-1 mt-1.5 bg-[#F4F6F5] p-0.5 rounded-full">
+          <div className="grid grid-cols-5 gap-1 mt-1.5 bg-[#F4F6F5] p-0.5 rounded-full">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;
@@ -1464,13 +1471,13 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setView(item.id);
-                    if (item.id === 'admin') setMobileSheetExpanded(true);
+                    if (item.id === 'admin' || item.id === 'data') setMobileSheetExpanded(true);
                   }}
                   className={`h-8 rounded-full flex items-center justify-center gap-1 text-[11px] font-medium cursor-pointer transition-colors ${
                     active ? 'bg-[#008751] text-white shadow-xs' : 'text-[#4A5550] hover:text-[#008751]'
                   }`}
                 >
-                  <Icon className="w-3 h-3" />
+                  <Icon className="w-3 h-3 shrink-0" />
                   <span>{item.label}</span>
                 </button>
               );
