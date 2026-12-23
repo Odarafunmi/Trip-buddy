@@ -671,6 +671,41 @@ app.delete('/api/field-trips/:id', requireAuth, async (req: AuthRequest, res: Re
   }
 });
 
+// Ensure unknown API routes and body-parse errors always return JSON (never HTML)
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.use(
+  (
+    err: unknown,
+    req: Request,
+    res: Response,
+    next: express.NextFunction
+  ) => {
+    if (!req.path.startsWith('/api/')) {
+      next(err);
+      return;
+    }
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    console.error('Unhandled API error:', err);
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      error:
+        status === 413
+          ? 'Your submission is too large. Please shorten your notes or split the trip.'
+          : status === 400
+          ? 'Invalid request payload.'
+          : 'Unexpected server error while processing your request.',
+    });
+  }
+);
+
 async function startServer(): Promise<void> {
   const port = Number(process.env.PORT) || 3000;
   const isProd = process.env.NODE_ENV === 'production';

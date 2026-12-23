@@ -170,6 +170,48 @@ function csvCell(val: string | number | null | undefined): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
+function parseFare(raw: string): number {
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  if (!cleaned) return 0;
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? Math.min(500000, Math.round(n)) : 0;
+}
+
+async function readApiJson<T extends { error?: string }>(
+  res: Response,
+  fallbackMessage: string
+): Promise<T> {
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = (isJson ? await res.json().catch(() => ({})) : {}) as T;
+
+  if (!res.ok) {
+    if (typeof data.error === 'string' && data.error.trim()) {
+      throw new Error(data.error);
+    }
+    if (res.status === 404 || res.status === 405) {
+      throw new Error(
+        'The submission API is not available on this host. Deploy with the full-stack server (AI Studio Publish) or connect a backend/Supabase endpoint for static hosting like Vercel.'
+      );
+    }
+    if (res.status === 401) {
+      throw new Error('Your sign-in session expired. Please sign out and sign in with Google again.');
+    }
+    if (res.status >= 500) {
+      throw new Error(`Server error (${res.status}). Please try again in a moment.`);
+    }
+    throw new Error(`${fallbackMessage} (HTTP ${res.status}).`);
+  }
+
+  if (!isJson) {
+    throw new Error(
+      'The submission API returned an unexpected page instead of data. Ensure this app is deployed with its backend server.'
+    );
+  }
+
+  return data;
+}
+
 interface FieldDataHubProps {
   onNotify?: (message: string) => void;
 }
@@ -222,10 +264,10 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
     setListError(null);
     try {
       const res = await authFetch(`/api/field-trips?scope=${targetScope}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not load field submissions.');
-      }
+      const data = await readApiJson<{ trips?: FieldTripRecord[]; error?: string }>(
+        res,
+        'Could not load field submissions'
+      );
       setTrips(Array.isArray(data.trips) ? data.trips : []);
     } catch (err) {
       setListError(err instanceof Error ? err.message : 'Could not load field submissions.');
@@ -241,11 +283,7 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
   }, [authReady, user, scope, fetchTrips]);
 
   const totalDraftFare = useMemo(
-    () =>
-      draft.checkpoints.reduce((sum, cp) => {
-        const n = Number(cp.farePaid);
-        return sum + (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
-      }, 0),
+    () => draft.checkpoints.reduce((sum, cp) => sum + parseFare(cp.farePaid), 0),
     [draft.checkpoints]
   );
 
@@ -275,9 +313,25 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.'
-      );
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthError(
+          `Google sign-in is not yet allowed on "${host}". Add this domain under Authentication → Settings → Authorized domains in your Firebase Console.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Sign-in window was closed before finishing. Please try again.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else {
+        setAuthError(
+          err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.'
+        );
+      }
     }
   };
 
@@ -413,17 +467,17 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
             vehicleType: cp.vehicleType,
             conductorCall: cp.conductorCall.trim(),
             boardedTime: cp.boardedTime || currentTimeHHMM(),
-            farePaidNgn: Math.max(0, Math.round(Number(cp.farePaid) || 0)),
+            farePaidNgn: parseFare(cp.farePaid),
             notes: cp.notes.trim(),
             lat: cp.lat,
             lng: cp.lng,
           })),
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not submit journey.');
-      }
+      await readApiJson<{ trip?: FieldTripRecord; error?: string }>(
+        res,
+        'Could not submit journey'
+      );
       setDraft({
         testerName: draft.testerName || user?.displayName || '',
         originName: '',
@@ -451,10 +505,7 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
         method: 'PATCH',
         body: JSON.stringify({ status: nextStatus }),
       });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.error || 'Failed to update status.');
-      }
+      await readApiJson<{ error?: string }>(res, 'Failed to update status');
       setTrips((prev) =>
         prev.map((t) => (t.id === tripId ? { ...t, status: nextStatus } : t))
       );
@@ -469,10 +520,7 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
       const res = await authFetch(`/api/field-trips/${tripId}`, {
         method: 'DELETE',
       });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.error || 'Could not delete submission.');
-      }
+      await readApiJson<{ ok?: boolean; error?: string }>(res, 'Could not delete submission');
       setTrips((prev) => prev.filter((t) => t.id !== tripId));
       onNotify?.('Submission deleted');
     } catch (err) {
@@ -653,7 +701,7 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
 
       {/* LOG JOURNEY FORM */}
       {subTab === 'log' && (
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
           {/* Overall trip info */}
           <div className="p-4 rounded-3xl bg-white border border-[#DFE6E2] space-y-3">
             <div className="flex items-center justify-between gap-2">
