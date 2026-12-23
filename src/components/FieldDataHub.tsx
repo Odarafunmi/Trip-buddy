@@ -85,8 +85,17 @@ const VEHICLE_OPTIONS: { id: string; label: string }[] = [
 ];
 
 const SUPABASE_SCHEMA_SQL = `-- Trip Buddy Field Data Tables (PostgreSQL / Supabase compatible)
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  uid TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
+  display_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS field_trips (
   id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
   tester_name TEXT NOT NULL,
   origin_name TEXT NOT NULL,
   destination_name TEXT NOT NULL,
@@ -112,7 +121,12 @@ CREATE TABLE IF NOT EXISTS field_checkpoints (
   lat DOUBLE PRECISION,
   lng DOUBLE PRECISION,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);`;
+);
+
+-- Keep direct public browser access locked; Vercel /api/* uses SUPABASE_SERVICE_ROLE_KEY
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE field_trips ENABLE ROW LEVEL SECURITY;
+ALTER TABLE field_checkpoints ENABLE ROW LEVEL SECURITY;`;
 
 function currentTimeHHMM(): string {
   const now = new Date();

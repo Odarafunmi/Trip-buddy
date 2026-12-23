@@ -1374,7 +1374,7 @@ export default function App() {
           {/* Centered Circular Icon Switcher (Desktop) */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex pointer-events-auto items-center gap-1 p-1 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs"
+            className="hidden lg:flex pointer-events-auto items-center gap-1 p-1 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
