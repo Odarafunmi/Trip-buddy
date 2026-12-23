@@ -11,19 +11,18 @@ import {
   type SupabaseTripRow,
   type VercelReq,
   type VercelRes,
-} from './_lib/supabaseFieldApi.ts';
+} from './_lib/supabaseFieldApi.js';
 
 export default async function handler(req: VercelReq, res: VercelRes): Promise<void> {
-  const user = await requireFirebaseUser(req, res);
-  if (!user) return;
-
-  const cfg = getSupabaseConfig();
-  if (!cfg) {
-    sendSupabaseNotConfigured(res);
-    return;
-  }
-
   try {
+    const user = await requireFirebaseUser(req, res);
+    if (!user) return;
+
+    const cfg = getSupabaseConfig();
+    if (!cfg) {
+      sendSupabaseNotConfigured(res);
+      return;
+    }
     if (req.method === 'GET') {
       const scope = getQueryParam(req, 'scope') === 'mine' ? 'mine' : 'all';
       const mineFilter =

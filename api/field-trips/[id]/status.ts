@@ -9,7 +9,7 @@ import {
   type SupabaseTripRow,
   type VercelReq,
   type VercelRes,
-} from '../../_lib/supabaseFieldApi.ts';
+} from '../../_lib/supabaseFieldApi.js';
 
 export default async function handler(req: VercelReq, res: VercelRes): Promise<void> {
   if (req.method !== 'PATCH') {
@@ -17,22 +17,21 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
     return;
   }
 
-  const user = await requireFirebaseUser(req, res);
-  if (!user) return;
-
-  const cfg = getSupabaseConfig();
-  if (!cfg) {
-    sendSupabaseNotConfigured(res);
-    return;
-  }
-
-  const tripId = Number(getQueryParam(req, 'id'));
-  if (!Number.isInteger(tripId) || tripId <= 0) {
-    res.status(400).json({ error: 'Invalid trip ID.' });
-    return;
-  }
-
   try {
+    const user = await requireFirebaseUser(req, res);
+    if (!user) return;
+
+    const cfg = getSupabaseConfig();
+    if (!cfg) {
+      sendSupabaseNotConfigured(res);
+      return;
+    }
+
+    const tripId = Number(getQueryParam(req, 'id'));
+    if (!Number.isInteger(tripId) || tripId <= 0) {
+      res.status(400).json({ error: 'Invalid trip ID.' });
+      return;
+    }
     const body = await readJsonBody(req);
     const status = String(body.status || '');
     if (!ALLOWED_STATUSES.has(status)) {

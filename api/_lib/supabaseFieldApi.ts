@@ -1,6 +1,4 @@
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import crypto from 'node:crypto';
 
 export interface VercelReq {
   method?: string;
@@ -17,6 +15,16 @@ export interface VercelRes {
   setHeader?: (name: string, value: string) => void;
 }
 
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  name: string | null;
+}
+
+const DEFAULT_FIREBASE_PROJECT_ID = 'flash-optics-7m2sj';
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
 const ALLOWED_VEHICLES = new Set([
   'danfo',
   'korope',
@@ -30,13 +38,110 @@ const ALLOWED_VEHICLES = new Set([
 
 export const ALLOWED_STATUSES = new Set(['submitted', 'reviewed', 'approved']);
 
-function getAdminAuth() {
-  const app = getApps().length
-    ? getApp()
-    : initializeApp({
-        projectId: process.env['FIREBASE_PROJECT_ID'] || firebaseConfig.projectId,
-      });
-  return getAuth(app);
+let cachedCerts: Record<string, string> | null = null;
+let cachedCertsExpiryMs = 0;
+let cachedCertsFetchedMs = 0;
+
+function base64UrlDecode(segment: string): Buffer {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4;
+  return Buffer.from(pad ? normalized + '='.repeat(4 - pad) : normalized, 'base64');
+}
+
+async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && now < cachedCertsExpiryMs) {
+    return cachedCerts;
+  }
+  const response = await fetch(GOOGLE_CERTS_URL);
+  if (!response.ok) {
+    throw new Error(`Could not fetch Google auth certificates (HTTP ${response.status}).`);
+  }
+  const certs = (await response.json()) as Record<string, string>;
+  const cacheControl = response.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
+  cachedCerts = certs;
+  cachedCertsFetchedMs = now;
+  cachedCertsExpiryMs = now + maxAgeSec * 1000;
+  return certs;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUser> {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed token.');
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = JSON.parse(base64UrlDecode(headerB64).toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Unsupported token header.');
+  }
+
+  let certs = await fetchGooglePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem && Date.now() - cachedCertsFetchedMs > 60_000) {
+    certs = await fetchGooglePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Unknown signing key.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const isValid = verifier.verify(certPem, base64UrlDecode(signatureB64));
+  if (!isValid) {
+    throw new Error('Invalid token signature.');
+  }
+
+  const payload = JSON.parse(base64UrlDecode(payloadB64).toString('utf8')) as {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    auth_time?: number;
+    email?: string;
+    name?: string;
+  };
+
+  const projectId = (
+    process.env['FIREBASE_PROJECT_ID'] ||
+    process.env['VITE_FIREBASE_PROJECT_ID'] ||
+    DEFAULT_FIREBASE_PROJECT_ID
+  ).trim();
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (payload.aud !== projectId) {
+    throw new Error('Token audience mismatch.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Token issuer mismatch.');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+    throw new Error('Invalid token subject.');
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 60) {
+    throw new Error('Token expired.');
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 60) {
+    throw new Error('Token issued in the future.');
+  }
+  if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 60) {
+    throw new Error('Invalid auth_time.');
+  }
+
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email : '',
+    name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : null,
+  };
 }
 
 export function getQueryParam(req: VercelReq, name: string): string {
@@ -89,7 +194,7 @@ export async function readJsonBody(req: VercelReq): Promise<Record<string, unkno
 export async function requireFirebaseUser(
   req: VercelReq,
   res: VercelRes
-): Promise<DecodedIdToken | null> {
+): Promise<VerifiedFirebaseUser | null> {
   const rawAuth = req.headers.authorization || req.headers.Authorization;
   const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -102,7 +207,7 @@ export async function requireFirebaseUser(
     return null;
   }
   try {
-    return await getAdminAuth().verifyIdToken(token);
+    return await verifyFirebaseIdToken(token);
   } catch (error) {
     console.error('Error verifying Firebase ID token:', error);
     res.status(401).json({ error: 'Session expired. Please sign in again.' });
@@ -129,20 +234,39 @@ export async function supabaseRequest<T>(
   pathAndQuery: string,
   init: RequestInit = {}
 ): Promise<T> {
+  if (!cfg.url.startsWith('https://') && !cfg.url.startsWith('http://')) {
+    throw new Error('SUPABASE_URL must start with https:// (copy Project URL from Supabase Settings → API).');
+  }
+
   const headers = new Headers(init.headers);
   headers.set('apikey', cfg.serviceKey);
-  headers.set('Authorization', `Bearer ${cfg.serviceKey}`);
+  // Modern Supabase secret keys (sb_secret_*) are NOT JWTs and must only be sent in apikey header.
+  if (!cfg.serviceKey.startsWith('sb_secret_')) {
+    headers.set('Authorization', `Bearer ${cfg.serviceKey}`);
+  }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+
   const response = await fetch(`${cfg.url}/rest/v1/${pathAndQuery}`, {
     ...init,
     headers,
   });
+
   if (!response.ok) {
     const text = await response.text().catch(() => '');
     console.error(`Supabase REST error ${response.status} on ${pathAndQuery}:`, text.slice(0, 400));
-    throw new Error('Could not complete database request. Ensure the Supabase SQL tables are created.');
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(
+        'Supabase rejected the API key. Double-check SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables (use the service_role or sb_secret_ key, not anon/publishable).'
+      );
+    }
+    if (response.status === 404 || text.includes('PGRST205') || text.includes('does not exist')) {
+      throw new Error(
+        'Supabase tables were not found yet. Run the SQL schema from Data → Submissions → Supabase SQL inside your Supabase SQL Editor.'
+      );
+    }
+    throw new Error('Could not complete database request. Please check your Supabase setup and try again.');
   }
   if (response.status === 204) return undefined as T;
   const contentType = response.headers.get('content-type') || '';
