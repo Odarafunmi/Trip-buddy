@@ -215,11 +215,27 @@ export async function requireFirebaseUser(
   }
 }
 
+function normalizeSupabaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname === 'supabase.com' || parsed.hostname === 'app.supabase.com') {
+      const match = parsed.pathname.match(/\/project\/([a-z0-9-]+)/i);
+      if (match) {
+        return `https://${match[1]}.supabase.co`;
+      }
+    }
+    return parsed.origin;
+  } catch {
+    return trimmed;
+  }
+}
+
 export function getSupabaseConfig(): { url: string; serviceKey: string } | null {
   const rawUrl = (process.env['SUPABASE_URL'] || process.env['VITE_SUPABASE_URL'] || '').trim();
   const serviceKey = (process.env['SUPABASE_SERVICE_ROLE_KEY'] || '').trim();
   if (!rawUrl || !serviceKey) return null;
-  return { url: rawUrl.replace(/\/+$/, ''), serviceKey };
+  return { url: normalizeSupabaseUrl(rawUrl), serviceKey };
 }
 
 export function sendSupabaseNotConfigured(res: VercelRes): void {
@@ -229,13 +245,32 @@ export function sendSupabaseNotConfigured(res: VercelRes): void {
   });
 }
 
+function safeSupabaseMessage(text: string): { code: string; message: string } {
+  try {
+    const parsed = JSON.parse(text) as { code?: unknown; message?: unknown; error?: unknown };
+    const code = typeof parsed.code === 'string' ? parsed.code.slice(0, 32) : '';
+    const msgSource =
+      typeof parsed.message === 'string'
+        ? parsed.message
+        : typeof parsed.error === 'string'
+        ? parsed.error
+        : '';
+    return { code, message: msgSource.replace(/sb_secret_[^\s"']+/g, '[redacted]').slice(0, 160) };
+  } catch {
+    return {
+      code: '',
+      message: text.replace(/sb_secret_[^\s"']+/g, '[redacted]').replace(/\s+/g, ' ').trim().slice(0, 120),
+    };
+  }
+}
+
 export async function supabaseRequest<T>(
   cfg: { url: string; serviceKey: string },
   pathAndQuery: string,
   init: RequestInit = {}
 ): Promise<T> {
   if (!cfg.url.startsWith('https://') && !cfg.url.startsWith('http://')) {
-    throw new Error('SUPABASE_URL must start with https:// (copy Project URL from Supabase Settings → API).');
+    throw new Error('SUPABASE_URL must start with https:// (copy Project URL from Supabase Settings → Data API).');
   }
 
   const headers = new Headers(init.headers);
@@ -248,25 +283,42 @@ export async function supabaseRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${cfg.url}/rest/v1/${pathAndQuery}`, {
+  const fullUrl = `${cfg.url}/rest/v1/${pathAndQuery}`;
+  const response = await fetch(fullUrl, {
     ...init,
     headers,
   });
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    console.error(`Supabase REST error ${response.status} on ${pathAndQuery}:`, text.slice(0, 400));
+    const tableName = pathAndQuery.split('?')[0];
+    let host = cfg.url;
+    try {
+      host = new URL(cfg.url).hostname;
+    } catch {
+      // Keep raw string
+    }
+    const { code, message } = safeSupabaseMessage(text);
+    console.error(`Supabase REST error ${response.status} on ${host}/${tableName}:`, code, message);
+
     if (response.status === 401 || response.status === 403) {
       throw new Error(
-        'Supabase rejected the API key. Double-check SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables (use the service_role or sb_secret_ key, not anon/publishable).'
+        `Supabase rejected the API key (${response.status}${code ? ` ${code}` : ''}) on ${host}. Check SUPABASE_SERVICE_ROLE_KEY in Vercel (use the sb_secret_ or service_role key).`
       );
     }
-    if (response.status === 404 || text.includes('PGRST205') || text.includes('does not exist')) {
+    if (code === 'PGRST205' || message.includes('Could not find the table')) {
       throw new Error(
-        'Supabase tables were not found yet. Run the SQL schema from Data → Submissions → Supabase SQL inside your Supabase SQL Editor.'
+        `Table "${tableName}" not found in "${host}" (${code || 'PGRST205'}). Make sure Vercel SUPABASE_URL matches your Trip Buddy Supabase project and run NOTIFY pgrst, 'reload schema'; in SQL Editor.`
       );
     }
-    throw new Error('Could not complete database request. Please check your Supabase setup and try again.');
+    if (response.status === 404) {
+      throw new Error(
+        `Supabase returned 404 for "${tableName}" on "${host}"${code ? ` (${code})` : ''}${message ? `: ${message}` : '. Double-check SUPABASE_URL in Vercel.'}`
+      );
+    }
+    throw new Error(
+      `Supabase error (${response.status}${code ? ` ${code}` : ''}): ${message || 'Please check your Supabase setup and try again.'}`
+    );
   }
   if (response.status === 204) return undefined as T;
   const contentType = response.headers.get('content-type') || '';
