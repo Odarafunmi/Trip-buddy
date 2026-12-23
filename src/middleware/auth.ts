@@ -33,3 +33,26 @@ export const requireAuth = async (
     return;
   }
 };
+
+const DEFAULT_ADMIN_EMAILS = ['odarafunmipeculiar@gmail.com'];
+
+export function isAdminUser(user?: DecodedIdToken): boolean {
+  if (!user || !user.email || !user.email_verified) return false;
+  const rawList = process.env['ADMIN_EMAILS'];
+  const allowlist = (rawList && rawList.trim() ? rawList.split(',') : DEFAULT_ADMIN_EMAILS)
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return allowlist.includes(user.email.trim().toLowerCase());
+}
+
+export const requireAdmin = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): void => {
+  if (!isAdminUser(req.user)) {
+    res.status(403).json({ error: 'Admin access required to perform this action.' });
+    return;
+  }
+  next();
+};

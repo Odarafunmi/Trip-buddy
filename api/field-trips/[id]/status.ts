@@ -2,6 +2,7 @@ import {
   ALLOWED_STATUSES,
   getQueryParam,
   getSupabaseConfig,
+  isAdminUser,
   readJsonBody,
   requireFirebaseUser,
   sendSupabaseNotConfigured,
@@ -20,6 +21,10 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
   try {
     const user = await requireFirebaseUser(req, res);
     if (!user) return;
+    if (!isAdminUser(user)) {
+      res.status(403).json({ error: 'Admin access required to review or approve submissions.' });
+      return;
+    }
 
     const cfg = getSupabaseConfig();
     if (!cfg) {

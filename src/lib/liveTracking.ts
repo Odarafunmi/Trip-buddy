@@ -230,9 +230,23 @@ export async function createLiveTrackSession(payload: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  const data = (contentType.includes('application/json') ? await res.json().catch(() => ({})) : {}) as {
+    error?: string;
+    shareId?: string;
+    ownerToken?: string;
+    session?: LiveTrackSession;
+  };
   if (!res.ok) {
+    if (res.status === 404 || res.status === 405) {
+      throw new Error(
+        'Live share links require the full-stack server. On-device GPS guidance still works here.'
+      );
+    }
     throw new Error(data.error || 'Could not start live sharing.');
+  }
+  if (!data.shareId || !data.ownerToken || !data.session) {
+    throw new Error('Live sharing returned an unexpected response.');
   }
   const share: ActiveLiveShare = {
     shareId: data.shareId,
@@ -296,7 +310,10 @@ export async function stopLiveTrackSession(
 export async function fetchLiveTrackSession(shareId: string): Promise<LiveTrackSession | null> {
   const res = await fetch(`/api/track/${encodeURIComponent(shareId)}`);
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error('Could not load live tracking link.');
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok || !contentType.includes('application/json')) {
+    throw new Error('Could not load live tracking link.');
+  }
   return (await res.json()) as LiveTrackSession;
 }
 

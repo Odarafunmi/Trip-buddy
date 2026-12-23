@@ -166,7 +166,11 @@ export async function listFieldTrips(scope: { uid?: string; all?: boolean; limit
   }
 }
 
-export async function deleteFieldTrip(tripId: number, requesterUid: string) {
+export async function deleteFieldTrip(
+  tripId: number,
+  requesterUid: string,
+  allowAdmin = false
+) {
   try {
     const existing = await db
       .select({
@@ -179,7 +183,9 @@ export async function deleteFieldTrip(tripId: number, requesterUid: string) {
       .limit(1);
 
     if (existing.length === 0) return { ok: false, status: 404 as const };
-    if (existing[0].authorUid !== requesterUid) return { ok: false, status: 403 as const };
+    if (!allowAdmin && existing[0].authorUid !== requesterUid) {
+      return { ok: false, status: 403 as const };
+    }
 
     await db.delete(fieldTrips).where(eq(fieldTrips.id, tripId));
     return { ok: true, status: 200 as const };

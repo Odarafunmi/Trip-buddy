@@ -18,7 +18,19 @@ export interface VercelRes {
 export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
+  emailVerified: boolean;
   name: string | null;
+}
+
+const DEFAULT_ADMIN_EMAILS = ['odarafunmipeculiar@gmail.com'];
+
+export function isAdminUser(user: VerifiedFirebaseUser | null | undefined): boolean {
+  if (!user || !user.email || !user.emailVerified) return false;
+  const rawList = process.env['ADMIN_EMAILS'];
+  const allowlist = (rawList && rawList.trim() ? rawList.split(',') : DEFAULT_ADMIN_EMAILS)
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return allowlist.includes(user.email.trim().toLowerCase());
 }
 
 const DEFAULT_FIREBASE_PROJECT_ID = 'flash-optics-7m2sj';
@@ -108,6 +120,7 @@ async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUse
     iat?: number;
     auth_time?: number;
     email?: string;
+    email_verified?: boolean;
     name?: string;
   };
 
@@ -140,6 +153,7 @@ async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUse
   return {
     uid: payload.sub,
     email: typeof payload.email === 'string' ? payload.email : '',
+    emailVerified: Boolean(payload.email_verified),
     name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : null,
   };
 }
@@ -301,6 +315,11 @@ export async function supabaseRequest<T>(
     const { code, message } = safeSupabaseMessage(text);
     console.error(`Supabase REST error ${response.status} on ${host}/${tableName}:`, code, message);
 
+    if (code === '42501') {
+      throw new Error(
+        `Supabase permission error (42501) on "${tableName}": ${message || 'service_role lacks table/sequence permission or RLS policy.'}`
+      );
+    }
     if (response.status === 401 || response.status === 403) {
       throw new Error(
         `Supabase rejected the API key (${response.status}${code ? ` ${code}` : ''}) on ${host}. Check SUPABASE_SERVICE_ROLE_KEY in Vercel (use the sb_secret_ or service_role key).`

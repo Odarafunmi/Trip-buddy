@@ -123,10 +123,27 @@ CREATE TABLE IF NOT EXISTS field_checkpoints (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Keep direct public browser access locked; Vercel /api/* uses SUPABASE_SERVICE_ROLE_KEY
-ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE field_trips ENABLE ROW LEVEL SECURITY;
-ALTER TABLE field_checkpoints ENABLE ROW LEVEL SECURITY;`;
+-- Keep direct public browser access locked; server API uses service_role / sb_secret_ key
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.field_trips ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.field_checkpoints ENABLE ROW LEVEL SECURITY;
+
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON TABLE public.users, public.field_trips, public.field_checkpoints TO service_role;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO service_role;
+
+DROP POLICY IF EXISTS "service_role_all_users" ON public.users;
+DROP POLICY IF EXISTS "service_role_all_field_trips" ON public.field_trips;
+DROP POLICY IF EXISTS "service_role_all_field_checkpoints" ON public.field_checkpoints;
+
+CREATE POLICY "service_role_all_users"
+  ON public.users FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_all_field_trips"
+  ON public.field_trips FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_all_field_checkpoints"
+  ON public.field_checkpoints FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+NOTIFY pgrst, 'reload schema';`;
 
 function currentTimeHHMM(): string {
   const now = new Date();
@@ -180,8 +197,9 @@ function vehicleLabelSimple(id: string): string {
 }
 
 function csvCell(val: string | number | null | undefined): string {
-  const s = val === null || val === undefined ? '' : String(val);
-  return `"${s.replace(/"/g, '""')}"`;
+  const raw = val === null || val === undefined ? '' : String(val);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function parseFare(raw: string): number {
@@ -228,9 +246,10 @@ async function readApiJson<T extends { error?: string }>(
 
 interface FieldDataHubProps {
   onNotify?: (message: string) => void;
+  isAdmin?: boolean;
 }
 
-export function FieldDataHub({ onNotify }: FieldDataHubProps) {
+export function FieldDataHub({ onNotify, isAdmin = false }: FieldDataHubProps) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -249,12 +268,20 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
   const [expandedTripId, setExpandedTripId] = useState<number | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth state and clear in-memory data cleanly on sign-out
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
-      if (nextUser?.displayName) {
+      if (!nextUser) {
+        setTrips([]);
+        setListError(null);
+        setFormError(null);
+        setExpandedTripId(null);
+        setSearch('');
+        return;
+      }
+      if (nextUser.displayName) {
         setDraft((prev) =>
           prev.testerName.trim() ? prev : { ...prev, testerName: nextUser.displayName || '' }
         );
@@ -1075,35 +1102,37 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
             />
           </div>
 
-          {/* Export / Supabase portability bar */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={filteredTrips.length === 0}
-              onClick={handleExportCsv}
-              className="h-8 px-3 rounded-full border border-[#DFE6E2] bg-white hover:bg-[#F4F6F5] disabled:opacity-40 text-[11px] font-medium text-[#111815] flex items-center gap-1 cursor-pointer"
-            >
-              <Download className="w-3 h-3 text-[#008751]" />
-              CSV
-            </button>
-            <button
-              type="button"
-              disabled={filteredTrips.length === 0}
-              onClick={handleExportJson}
-              className="h-8 px-3 rounded-full border border-[#DFE6E2] bg-white hover:bg-[#F4F6F5] disabled:opacity-40 text-[11px] font-medium text-[#111815] flex items-center gap-1 cursor-pointer"
-            >
-              <Download className="w-3 h-3 text-[#008751]" />
-              JSON
-            </button>
-            <button
-              type="button"
-              onClick={handleCopySupabaseSql}
-              className="h-8 px-3 rounded-full border border-[#DFE6E2] bg-white hover:bg-[#E6F4EE] text-[11px] font-medium text-[#008751] flex items-center gap-1 cursor-pointer"
-            >
-              {copiedSql ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-              {copiedSql ? 'Copied SQL' : 'Supabase SQL'}
-            </button>
-          </div>
+          {/* Export / Supabase portability bar (Admin only) */}
+          {isAdmin && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={filteredTrips.length === 0}
+                onClick={handleExportCsv}
+                className="h-8 px-3 rounded-full border border-[#DFE6E2] bg-white hover:bg-[#F4F6F5] disabled:opacity-40 text-[11px] font-medium text-[#111815] flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="w-3 h-3 text-[#008751]" />
+                CSV
+              </button>
+              <button
+                type="button"
+                disabled={filteredTrips.length === 0}
+                onClick={handleExportJson}
+                className="h-8 px-3 rounded-full border border-[#DFE6E2] bg-white hover:bg-[#F4F6F5] disabled:opacity-40 text-[11px] font-medium text-[#111815] flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="w-3 h-3 text-[#008751]" />
+                JSON
+              </button>
+              <button
+                type="button"
+                onClick={handleCopySupabaseSql}
+                className="h-8 px-3 rounded-full border border-[#DFE6E2] bg-white hover:bg-[#E6F4EE] text-[11px] font-medium text-[#008751] flex items-center gap-1 cursor-pointer"
+              >
+                {copiedSql ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedSql ? 'Copied SQL' : 'Supabase SQL'}
+              </button>
+            </div>
+          )}
 
           {listError && (
             <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-2xl px-3.5 py-2">
@@ -1206,36 +1235,38 @@ export function FieldDataHub({ onNotify }: FieldDataHubProps) {
                           ))}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          {trip.status !== 'reviewed' && (
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(trip.id, 'reviewed')}
-                              className="px-3 py-1 rounded-full border border-[#DFE6E2] text-[11px] font-medium text-[#111815] hover:bg-[#F4F6F5] cursor-pointer"
-                            >
-                              Mark reviewed
-                            </button>
-                          )}
-                          {trip.status !== 'approved' && (
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(trip.id, 'approved')}
-                              className="px-3 py-1 rounded-full bg-[#008751] hover:bg-[#006B40] text-white text-[11px] font-medium cursor-pointer"
-                            >
-                              Approve data
-                            </button>
-                          )}
-                          {isOwner && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTrip(trip.id)}
-                              className="ml-auto px-2.5 py-1 rounded-full border border-red-200 text-red-700 text-[11px] font-medium hover:bg-red-50 flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              Delete
-                            </button>
-                          )}
-                        </div>
+                        {(isAdmin || isOwner) && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {isAdmin && trip.status !== 'reviewed' && (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(trip.id, 'reviewed')}
+                                className="px-3 py-1 rounded-full border border-[#DFE6E2] text-[11px] font-medium text-[#111815] hover:bg-[#F4F6F5] cursor-pointer"
+                              >
+                                Mark reviewed
+                              </button>
+                            )}
+                            {isAdmin && trip.status !== 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(trip.id, 'approved')}
+                                className="px-3 py-1 rounded-full bg-[#008751] hover:bg-[#006B40] text-white text-[11px] font-medium cursor-pointer"
+                              >
+                                Approve data
+                              </button>
+                            )}
+                            {(isOwner || isAdmin) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTrip(trip.id)}
+                                className="ml-auto px-2.5 py-1 rounded-full border border-red-200 text-red-700 text-[11px] font-medium hover:bg-red-50 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

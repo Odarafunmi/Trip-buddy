@@ -2,6 +2,7 @@ import {
   extractAuthorUid,
   getQueryParam,
   getSupabaseConfig,
+  isAdminUser,
   requireFirebaseUser,
   sendSupabaseNotConfigured,
   supabaseRequest,
@@ -41,7 +42,7 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
       return;
     }
 
-    if (extractAuthorUid(existing[0]) !== user.uid) {
+    if (extractAuthorUid(existing[0]) !== user.uid && !isAdminUser(user)) {
       res.status(403).json({ error: 'You can only delete your own submissions.' });
       return;
     }

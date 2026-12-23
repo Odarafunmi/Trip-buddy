@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowUpDown,
   Bookmark,
@@ -66,14 +67,116 @@ import { AdminConsole } from './components/AdminConsole';
 import { LiveShareModal } from './components/LiveShareModal';
 import { LiveTrackerView } from './components/LiveTrackerView';
 import { FieldDataHub } from './components/FieldDataHub';
+import { AdminAccessGate } from './components/AdminAccessGate';
+import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
 
 type AppView = 'route' | 'stops' | 'data' | 'saved' | 'admin';
 
+function detectAdminRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (path === '/admin') return true;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('admin') === '1' || params.get('admin') === 'true';
+}
+
 export default function App() {
   const [state, setState] = useState(() => loadAppState());
-  const [view, setView] = useState<AppView>('route');
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => detectAdminRoute());
+  const [view, setView] = useState<AppView>(() => (detectAdminRoute() ? 'admin' : 'route'));
   const [mode, setMode] = useState<TravelMode>('transit');
   const [priority, setPriority] = useState<RoutingPriority>('fewest_transfers');
+
+  // Firebase Auth + server-verified Admin check (only grants admin UI when on /admin AND verified by /api/admin/me)
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminChecking, setAdminChecking] = useState<boolean>(() => detectAdminRoute());
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      if (cancelled) return;
+      setAuthUser(nextUser);
+      setAdminAuthError(null);
+      if (!nextUser) {
+        setIsAdmin(false);
+        setAdminChecking(false);
+        return;
+      }
+      setAdminChecking(true);
+      try {
+        const res = await authFetch('/api/admin/me');
+        const contentType = res.headers.get('content-type') || '';
+        const data = (contentType.includes('application/json') ? await res.json().catch(() => ({})) : {}) as {
+          isAdmin?: boolean;
+        };
+        if (!cancelled) {
+          setIsAdmin(Boolean(res.ok && data.isAdmin));
+        }
+      } catch {
+        if (!cancelled) setIsAdmin(false);
+      } finally {
+        if (!cancelled) setAdminChecking(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  const canUseAdmin = isAdminRoute && isAdmin;
+
+  // Ensure regular links never stay on the 'admin' view
+  useEffect(() => {
+    if (!isAdminRoute && view === 'admin') {
+      setView('route');
+      setAdminPickMode(false);
+    }
+  }, [isAdminRoute, view]);
+
+  const handleAdminSignIn = useCallback(async () => {
+    setAdminAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAdminAuthError(
+          `Google sign-in is not yet allowed on "${host}". Add this domain under Authentication → Settings → Authorized domains in Firebase Console.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAdminAuthError('Sign-in window was closed before finishing. Please try again.');
+      } else if (code === 'auth/popup-blocked') {
+        setAdminAuthError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else {
+        setAdminAuthError(
+          err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.'
+        );
+      }
+    }
+  }, []);
+
+  const handleExitAdminRoute = useCallback(() => {
+    setIsAdminRoute(false);
+    setAdminPickMode(false);
+    setView('route');
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname.replace(/\/+$/, '') === '/admin') {
+        url.pathname = '/';
+      }
+      url.searchParams.delete('admin');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {
+      // Ignore history error in restricted sandboxes
+    }
+  }, []);
 
   // Persist changes locally so edits in Admin, reports, requests & saved routes survive refresh
   useEffect(() => {
@@ -125,7 +228,7 @@ export default function App() {
   const [navCompleted, setNavCompleted] = useState(false);
 
   // Mobile bottom sheet expand/collapse
-  const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
+  const [mobileSheetExpanded, setMobileSheetExpanded] = useState(() => detectAdminRoute());
 
   // Report modal state
   const [reportTarget, setReportTarget] = useState<{
@@ -852,15 +955,28 @@ export default function App() {
     { id: 'stops', label: 'Stops', icon: MapIcon },
     { id: 'data', label: 'Data', icon: Database },
     { id: 'saved', label: 'Saved', icon: Bookmark },
-    { id: 'admin', label: 'Admin', icon: Shield },
+    ...(canUseAdmin ? [{ id: 'admin' as AppView, label: 'Admin', icon: Shield }] : []),
   ];
 
   const renderPanelContent = () => {
     if (view === 'data') {
-      return <FieldDataHub onNotify={showAppToast} />;
+      return <FieldDataHub onNotify={showAppToast} isAdmin={canUseAdmin} />;
     }
 
-    if (view === 'admin') {
+    if (view === 'admin' && isAdminRoute) {
+      if (!canUseAdmin) {
+        return (
+          <AdminAccessGate
+            user={authUser}
+            checking={adminChecking}
+            isAdmin={isAdmin}
+            authError={adminAuthError}
+            onSignIn={handleAdminSignIn}
+            onSignOut={() => void logOut()}
+            onBackToApp={handleExitAdminRoute}
+          />
+        );
+      }
       return (
         <AdminConsole
           boardingPoints={state.boardingPoints}
@@ -1405,18 +1521,22 @@ export default function App() {
             })}
           </nav>
 
-          {/* Compact Right Mobile Quick Action */}
-          <button
-            type="button"
-            onClick={() => {
-              setView(view === 'admin' ? 'route' : 'admin');
-              setMobileSheetExpanded(true);
-            }}
-            aria-label="Toggle admin mode"
-            className="pointer-events-auto w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs flex items-center justify-center text-[#008751] hover:bg-[#E6F4EE] cursor-pointer"
-          >
-            {view === 'admin' ? <Compass className="w-4 h-4" /> : <SlidersHorizontal className="w-4 h-4" />}
-          </button>
+          {/* Compact Right Quick Action (Admin link only, once verified) */}
+          {canUseAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                setView(view === 'admin' ? 'route' : 'admin');
+                setMobileSheetExpanded(true);
+              }}
+              aria-label="Toggle admin mode"
+              className="pointer-events-auto w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-[#DFE6E2] shadow-xs flex items-center justify-center text-[#008751] hover:bg-[#E6F4EE] cursor-pointer"
+            >
+              {view === 'admin' ? <Compass className="w-4 h-4" /> : <SlidersHorizontal className="w-4 h-4" />}
+            </button>
+          ) : (
+            <div className="w-10 h-10 hidden lg:block" aria-hidden="true" />
+          )}
         </header>
       </section>
 
@@ -1427,7 +1547,7 @@ export default function App() {
 
       {/* MOBILE BOTTOM SHEET DRAWER (echoes Roam mobile Image 1!) */}
       <div
-        className={`lg:hidden fixed left-0 right-0 bottom-0 z-[500] bg-white rounded-t-[28px] border-t border-[#DFE6E2] shadow-[0_-10px_40px_rgba(17,24,21,0.08)] flex flex-col transition-transform duration-300 ${
+        className={`lg:hidden fixed left-0 right-0 bottom-0 z-[500] bg-white rounded-t-[28px] border-t border-[#DFE6E2] shadow-[0_-10px_40px_rgba(17,24,21,0.08)] flex flex-col transition-[height] duration-300 ${
           mobileSheetExpanded ? 'h-[82dvh]' : 'h-[40dvh]'
         }`}
       >
@@ -1461,7 +1581,11 @@ export default function App() {
           </button>
 
           {/* Compact mobile nav switcher */}
-          <div className="grid grid-cols-5 gap-1 mt-1.5 bg-[#F4F6F5] p-0.5 rounded-full">
+          <div
+            className={`grid ${
+              canUseAdmin ? 'grid-cols-5' : 'grid-cols-4'
+            } gap-1 mt-1.5 bg-[#F4F6F5] p-0.5 rounded-full`}
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;

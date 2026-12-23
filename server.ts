@@ -3,7 +3,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  isAdminUser,
+  requireAdmin,
+  requireAuth,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
 import {
   createFieldTrip,
   deleteFieldTrip,
@@ -618,33 +623,45 @@ app.post('/api/field-trips', requireAuth, async (req: AuthRequest, res: Response
   }
 });
 
-app.patch('/api/field-trips/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const tripId = Number(req.params.id);
-    if (!Number.isInteger(tripId) || tripId <= 0) {
-      res.status(400).json({ error: 'Invalid trip ID.' });
-      return;
-    }
-    const status = String(req.body?.status || '');
-    if (!ALLOWED_TRIP_STATUSES.has(status)) {
-      res.status(400).json({ error: 'Invalid status value.' });
-      return;
-    }
-    const updated = await updateFieldTripStatus(
-      tripId,
-      status as 'submitted' | 'reviewed' | 'approved'
-    );
-    if (!updated) {
-      res.status(404).json({ error: 'Submission not found.' });
-      return;
-    }
-    res.json({ trip: updated });
-  } catch (error) {
-    console.error('Failed to update field trip status:', error);
-    const message = error instanceof Error ? error.message : 'Failed to update status.';
-    res.status(500).json({ error: message });
-  }
+app.get('/api/admin/me', requireAuth, (req: AuthRequest, res: Response) => {
+  res.json({
+    isAdmin: isAdminUser(req.user),
+    email: req.user?.email || '',
+  });
 });
+
+app.patch(
+  '/api/field-trips/:id/status',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tripId = Number(req.params.id);
+      if (!Number.isInteger(tripId) || tripId <= 0) {
+        res.status(400).json({ error: 'Invalid trip ID.' });
+        return;
+      }
+      const status = String(req.body?.status || '');
+      if (!ALLOWED_TRIP_STATUSES.has(status)) {
+        res.status(400).json({ error: 'Invalid status value.' });
+        return;
+      }
+      const updated = await updateFieldTripStatus(
+        tripId,
+        status as 'submitted' | 'reviewed' | 'approved'
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Submission not found.' });
+        return;
+      }
+      res.json({ trip: updated });
+    } catch (error) {
+      console.error('Failed to update field trip status:', error);
+      const message = error instanceof Error ? error.message : 'Failed to update status.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
 
 app.delete('/api/field-trips/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
@@ -653,7 +670,7 @@ app.delete('/api/field-trips/:id', requireAuth, async (req: AuthRequest, res: Re
       res.status(400).json({ error: 'Invalid trip ID.' });
       return;
     }
-    const result = await deleteFieldTrip(tripId, req.user!.uid);
+    const result = await deleteFieldTrip(tripId, req.user!.uid, isAdminUser(req.user));
     if (!result.ok) {
       res.status(result.status).json({
         error:
